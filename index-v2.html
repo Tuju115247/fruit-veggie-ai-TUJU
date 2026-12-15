@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 蔬果辨識小幫手 | 紫黃撞色版</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- TensorFlow.js & MobileNet 模型 -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.0"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #faf5ff; /* 淺紫背景 */
+        }
+        .loader {
+            border: 4px solid #f3e8ff;
+            border-top: 4px solid #7e22ce;
+            border-right: 4px solid #eab308;
+            border-radius: 50%;
+            width: 38px;
+            height: 38px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* 撞色硬邊陰影效果 */
+        .pop-shadow {
+            box-shadow: 6px 6px 0px #581c87;
+        }
+        .pop-shadow-yellow {
+            box-shadow: 4px 4px 0px #eab308;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between text-purple-950">
+
+    <!-- 頁首 (深紫底 + 亮黃點綴) -->
+    <header class="w-full bg-purple-800 text-white py-5 border-b-4 border-yellow-400 shadow-md">
+        <div class="max-w-3xl mx-auto px-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center space-x-3">
+                <span class="text-3xl bg-yellow-400 p-2 rounded-xl shadow-inner">🍆</span>
+                <div>
+                    <h1 class="text-xl md:text-2xl font-black tracking-wide text-yellow-300">AI 蔬果辨識小幫手</h1>
+                    <p class="text-purple-200 text-xs md:text-sm">上傳照片或開啟相機，即時辨識蔬菜與水果</p>
+                </div>
+            </div>
+            <span id="modelStatus" class="text-xs font-bold bg-purple-950 text-yellow-300 border border-yellow-400 px-3.5 py-1.5 rounded-full flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full bg-yellow-400 animate-ping"></span>
+                AI 模型載入中...
+            </span>
+        </div>
+    </header>
+
+    <!-- 主要內容區 -->
+    <main class="w-full max-w-3xl mx-auto px-4 my-8 flex-grow">
+        <div class="bg-white rounded-2xl p-6 md:p-8 border-2 border-purple-900 pop-shadow">
+            
+            <!-- 模式切換按鈕 (亮黃主按鈕 + 紫色副按鈕撞色搭配) -->
+            <div class="flex flex-wrap justify-center gap-4 mb-6">
+                <label for="imageUpload" class="cursor-pointer bg-yellow-400 hover:bg-yellow-300 text-purple-950 font-bold py-3 px-6 rounded-xl border-2 border-purple-900 pop-shadow-yellow transition transform active:translate-y-0.5 flex items-center gap-2">
+                    <span>📁 上傳蔬果圖片</span>
+                    <input type="file" id="imageUpload" accept="image/*" class="hidden">
+                </label>
+                <button id="cameraBtn" class="bg-purple-700 hover:bg-purple-600 text-yellow-300 font-bold py-3 px-6 rounded-xl border-2 border-purple-950 transition transform active:translate-y-0.5 flex items-center gap-2">
+                    <span>📷 開啟相機拍攝</span>
+                </button>
+            </div>
+
+            <!-- 圖片 / 相機預覽區 -->
+            <div class="relative w-full max-w-md mx-auto aspect-square bg-purple-50 rounded-xl border-2 border-dashed border-purple-400 flex flex-col items-center justify-center overflow-hidden mb-6">
+                <!-- 預設提示 -->
+                <div id="placeholder" class="text-center p-6 text-purple-400">
+                    <div class="text-5xl mb-3">🍆🍋🍇🍌</div>
+                    <p class="text-sm font-medium text-purple-700">請選擇一張蔬菜或水果的照片<br>或點擊上方「開啟相機拍攝」</p>
+                </div>
+
+                <!-- 預覽圖片 -->
+                <img id="previewImage" class="hidden w-full h-full object-contain" alt="預覽圖片" crossorigin="anonymous">
+
+                <!-- 相機畫面 -->
+                <video id="webcam" class="hidden w-full h-full object-cover" autoplay playsinline></video>
+                
+                <!-- 拍照按鈕 (開啟相機時顯示) -->
+                <button id="captureBtn" class="hidden absolute bottom-4 bg-yellow-400 hover:bg-yellow-300 text-purple-950 font-black py-2.5 px-6 rounded-full shadow-lg border-2 border-purple-900 transition">
+                    📸 拍照並辨識
+                </button>
+            </div>
+
+            <!-- 載入中動畫 -->
+            <div id="loadingIndicator" class="hidden flex flex-col items-center justify-center my-4">
+                <div class="loader mb-2"></div>
+                <p class="text-sm font-bold text-purple-700">AI 正在仔細分析這顆蔬果...</p>
+            </div>
+
+            <!-- 辨識結果區 -->
+            <div id="resultSection" class="hidden border-t-2 border-purple-100 pt-6">
+                <h2 class="text-lg font-black text-purple-900 mb-4 flex items-center gap-2">
+                    <span class="bg-yellow-300 px-2 py-0.5 rounded-md border border-purple-900">🔍</span>
+                    <span>辨識結果分析</span>
+                </h2>
+                <div id="predictionsList" class="space-y-3">
+                    <!-- 動態生成辨識結果 -->
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- 頁尾 -->
+    <footer class="w-full bg-purple-900 text-purple-200 text-center py-4 text-xs border-t-2 border-yellow-400">
+        Powered by TensorFlow.js & MobileNet | 紫黃撞色特別版 · 部署於 GitHub Pages
+    </footer>
+
+    <!-- 隱藏的 Canvas 用於擷取相機畫面 -->
+    <canvas id="canvas" class="hidden"></canvas>
+
+    <script>
+        let model = null;
+        let stream = null;
+
+        // 常見蔬果英文轉繁體中文對照表 (MobileNet 標籤)
+        const dict = {
+            "banana": "香蕉 🍌",
+            "Granny Smith": "青蘋果 🍏",
+            "apple": "蘋果 🍎",
+            "orange": "柳橙 / 橘子 🍊",
+            "lemon": "檸檬 🍋",
+            "strawberry": "草莓 🍓",
+            "pineapple": "鳳梨 🍍",
+            "pomegranate": "石榴",
+            "fig": "無花果",
+            "custard apple": "釋迦 (番荔枝)",
+            "jackfruit": "波羅蜜",
+            "broccoli": "花椰菜 (西蘭花) 🥦",
+            "cauliflower": "白花椰菜",
+            "head cabbage": "高麗菜 (甘藍) 🥬",
+            "zucchini": "櫛瓜 (夏南瓜)",
+            "spaghetti squash": "金絲瓜",
+            "acorn squash": "橡實南瓜",
+            "butternut squash": "奶油南瓜 🎃",
+            "cucumber": "小黃瓜 🥒",
+            "artichoke": "朝鮮薊",
+            "bell pepper": "甜椒 / 青椒 🫑",
+            "cardoon": "刺菜薊",
+            "mushroom": "蘑菇 / 香菇 🍄",
+            "corn": "玉米 🌽",
+            "ear": "玉米穗 🌽",
+            "carrot": "紅蘿蔔 🥕",
+            "potato": "馬鈴薯 🥔",
+            "tomato": "番茄 🍅",
+            "eggplant": "茄子 🍆",
+            "avocado": "酪梨 🥑",
+            "watermelon": "西瓜 🍉",
+            "grape": "葡萄 🍇",
+            "peach": "水蜜桃 🍑",
+            "pear": "梨子 🍐",
+            "cherry": "櫻桃 🍒",
+            "kiwi": "奇異果 🥝",
+            "mango": "芒果 🥭"
+        };
+
+        // 翻譯函式
+        function translateLabel(englishLabel) {
+            const lowerLabel = englishLabel.toLowerCase();
+            for (const [key, value] of Object.entries(dict)) {
+                if (lowerLabel.includes(key.toLowerCase())) {
+                    return `${value} (${englishLabel})`;
+                }
+            }
+            return englishLabel;
+        }
+
+        // 頁面載入時初始化 MobileNet 模型
+        async function loadModel() {
+            const statusEl = document.getElementById('modelStatus');
+            try {
+                model = await mobilenet.load();
+                statusEl.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-yellow-400"></span> AI 模型已就緒`;
+            } catch (error) {
+                console.error("模型載入失敗:", error);
+                statusEl.innerHTML = `<span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> 模型載入失敗`;
+            }
+        }
+        loadModel();
+
+        // DOM 元素
+        const imageUpload = document.getElementById('imageUpload');
+        const previewImage = document.getElementById('previewImage');
+        const placeholder = document.getElementById('placeholder');
+        const webcam = document.getElementById('webcam');
+        const cameraBtn = document.getElementById('cameraBtn');
+        const captureBtn = document.getElementById('captureBtn');
+        const canvas = document.getElementById('canvas');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const resultSection = document.getElementById('resultSection');
+        const predictionsList = document.getElementById('predictionsList');
+
+        // 停止相機串流
+        function stopWebcam() {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+            webcam.classList.add('hidden');
+            captureBtn.classList.add('hidden');
+        }
+
+        // 處理圖片上傳
+        imageUpload.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            stopWebcam();
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                previewImage.src = event.target.result;
+                previewImage.classList.remove('hidden');
+                placeholder.classList.add('hidden');
+                
+                // 等圖片載入完成後進行辨識
+                previewImage.onload = () => classifyImage(previewImage);
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // 開啟相機
+        cameraBtn.addEventListener('click', async () => {
+            try {
+                stopWebcam();
+                stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: "environment" } // 優先使用手機後置鏡頭
+                });
+                webcam.srcObject = stream;
+                webcam.classList.remove('hidden');
+                captureBtn.classList.remove('hidden');
+                previewImage.classList.add('hidden');
+                placeholder.classList.add('hidden');
+                resultSection.classList.add('hidden');
+            } catch (err) {
+                alert("無法開啟相機，請確認瀏覽器權限或使用 HTTPS 連線（例如 GitHub Pages）。");
+                console.error(err);
+            }
+        });
+
+        // 拍照並辨識
+        captureBtn.addEventListener('click', () => {
+            canvas.width = webcam.videoWidth;
+            canvas.height = webcam.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(webcam, 0, 0, canvas.width, canvas.height);
+            
+            previewImage.src = canvas.toDataURL('image/png');
+            stopWebcam();
+            previewImage.classList.remove('hidden');
+            
+            previewImage.onload = () => classifyImage(previewImage);
+        });
+
+        // 執行 AI 影像辨識
+        async function classifyImage(imgElement) {
+            if (!model) {
+                alert("AI 模型仍在載入中，請稍候幾秒再試！");
+                return;
+            }
+
+            loadingIndicator.classList.remove('hidden');
+            resultSection.classList.add('hidden');
+
+            try {
+                const predictions = await model.classify(imgElement);
+                displayResults(predictions);
+            } catch (error) {
+                console.error("辨識發生錯誤:", error);
+                alert("辨識時發生錯誤，請換一張圖片試試。");
+            } finally {
+                loadingIndicator.classList.add('hidden');
+            }
+        }
+
+        // 顯示辨識結果
+        function displayResults(predictions) {
+            predictionsList.innerHTML = '';
+            predictions.forEach((pred, index) => {
+                const probability = (pred.probability * 100).toFixed(1);
+                const translatedName = translateLabel(pred.className);
+                const isTop = index === 0;
+
+                const item = document.createElement('div');
+                item.className = `p-4 rounded-xl border-2 ${isTop ? 'bg-yellow-50 border-purple-800 shadow-sm' : 'bg-purple-50/50 border-purple-200'}`;
+                item.innerHTML = `
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="font-bold ${isTop ? 'text-purple-950 text-base' : 'text-purple-800 text-sm'}">
+                            ${isTop ? '🏆 ' : ''}${translatedName}
+                        </span>
+                        <span class="text-xs font-bold px-3 py-1 rounded-full ${isTop ? 'bg-purple-800 text-yellow-300' : 'bg-purple-200 text-purple-800'}">
+                            信心度 ${probability}%
+                        </span>
+                    </div>
+                    <div class="w-full bg-purple-200 rounded-full h-2.5 overflow-hidden">
+                        <div class="${isTop ? 'bg-yellow-400 border-r-2 border-purple-900' : 'bg-purple-500'} h-2.5 rounded-full transition-all duration-500" style="width: ${probability}%"></div>
+                    </div>
+                `;
+                predictionsList.appendChild(item);
+            });
+            resultSection.classList.remove('hidden');
+        }
+    </script>
+</body>
+</html>
